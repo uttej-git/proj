@@ -1,0 +1,573 @@
+1 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define MAX 100
+
+typedef struct Symbol {
+    char name[50];
+    char type[20];
+    int size;
+    int scope;
+    struct Symbol *next;
+} Symbol;
+
+static Symbol *table[MAX] = {NULL};
+
+/* simple hash: sum of chars mod MAX */
+static int hash(const char *name) {
+    int sum = 0;
+    for (int i = 0; name[i]; ++i) sum += (unsigned char)name[i];
+    return sum % MAX;
+}
+
+/* insert symbol (error if duplicate in same scope) */
+void insert(const char *name, const char *type, int size, int scope) {
+    int idx = hash(name);
+    for (Symbol *s = table[idx]; s; s = s->next) {
+        if (strcmp(s->name, name) == 0 && s->scope == scope) {
+            printf("Error: '%s' already declared in scope %d\n", name, scope);
+            return;
+        }
+    }
+    Symbol *n = malloc(sizeof *n);
+    if (!n) { perror("malloc"); exit(1); }
+    strncpy(n->name, name, sizeof n->name - 1); n->name[sizeof n->name - 1] = '\0';
+    strncpy(n->type, type, sizeof n->type - 1); n->type[sizeof n->type - 1] = '\0';
+    n->size = size; n->scope = scope;
+    n->next = table[idx];
+    table[idx] = n;
+    printf("Inserted: %s (%s), size=%d, scope=%d\n", name, type, size, scope);
+}
+
+/* search for symbol in a given scope */
+Symbol *search(const char *name, int scope) {
+    for (Symbol *s = table[hash(name)]; s; s = s->next)
+        if (strcmp(s->name, name) == 0 && s->scope == scope) return s;
+    return NULL;
+}
+
+/* display all symbols */
+void display(void) {
+    printf("\n%-15s %-10s %-5s %-5s\n", "Name", "Type", "Size", "Scope");
+    printf("--------------------------------------------------\n");
+    for (int i = 0; i < MAX; ++i)
+        for (Symbol *s = table[i]; s; s = s->next)
+            printf("%-15s %-10s %-5d %-5d\n", s->name, s->type, s->size, s->scope);
+}
+
+int main(void) {
+    insert("x", "int", 4, 0);
+    insert("y", "float", 8, 0);
+    insert("z", "char", 1, 1);
+    insert("x", "int", 4, 1);  /* different scope — allowed */
+    insert("x", "int", 4, 0);  /* duplicate in same scope — error */
+
+    Symbol *found = search("z", 1);
+    if (found)
+        printf("\nFound: %s of type %s in scope %d\n", found->name, found->type, found->scope);
+    else
+        printf("\nSymbol not found.\n");
+
+    display();
+    return 0;
+}
+
+
+2  … lexical.l and run with flex lexical.l && gcc lex.yy.c -lfl -o lexer && ./lexer.
+ %{
+#include <stdio.h>
+%}
+
+%%
+[ \t\n]+                    /* ignore whitespace */
+
+"//".*                      { printf("Single-line comment: %s\n", yytext); }
+
+/* Robust multi-line comment pattern (same as your original) */
+"/*"([^*]|\*+[^*/])*\*+"/"  { printf("Multi-line comment: %s\n", yytext); }
+
+/* constants */
+[0-9]+\.[0-9]+              { printf("Float constant: %s\n", yytext); }
+[0-9]+                      { printf("Integer constant: %s\n", yytext); }
+
+/* operators */
+"=="|"!="|">="|"<="|">"|"<"  { printf("Relational operator: %s\n", yytext); }
+"="                         { printf("Assignment operator: %s\n", yytext); }
+[+\-*/]                     { printf("Arithmetic operator: %s\n", yytext); }
+
+/* identifiers and delimiters */
+[a-zA-Z_][a-zA-Z0-9_]*      { printf("Identifier: %s\n", yytext); }
+[(){};,]                    { printf("Delimiter: %s\n", yytext); }
+
+/* fallback */
+.                           { printf("Unrecognized character: %s\n", yytext); }
+%%
+int main(void) {
+    printf("Enter code (Ctrl+D to end):\n");
+    yylex();
+    return 0;
+}
+int yywrap(void) { return 1; }
+3.. %{
+#include <stdio.h>
+#include <string.h>
+
+/* Keyword list */
+const char *keywords[] = {
+    "int","float","if","else","while","for","return","void"
+};
+
+int isKeyword(const char *w) {
+    int n = sizeof(keywords)/sizeof(keywords[0]);
+    for (int i = 0; i < n; i++)
+        if (strcmp(w, keywords[i]) == 0)
+            return 1;
+    return 0;
+}
+%}
+
+%%
+
+/* Ignore whitespace */
+[ \t\n]+                    ;
+
+/* Comments */
+"//".*                      { printf("Single-line comment: %s\n", yytext); }
+"/*"([^*]|\*+[^*/])*\*+"/"  { printf("Multi-line comment: %s\n", yytext); }
+
+/* Numbers */
+[0-9]+\.[0-9]+              { printf("Float constant: %s\n", yytext); }
+[0-9]+                      { printf("Integer constant: %s\n", yytext); }
+
+/* Operators */
+"=="|"!="|"<="|">="|"="|"+"|"-"|"*"|"/"|"%"|"&&"|"||"|"!"  
+                            { printf("Operator: %s\n", yytext); }
+
+/* Delimiters */
+[(){};,]                    { printf("Delimiter: %s\n", yytext); }
+
+/* Identifier or keyword */
+[a-zA-Z_][a-zA-Z0-9_]*      {
+                                if (isKeyword(yytext))
+                                    printf("Keyword: %s\n", yytext);
+                                else
+                                    printf("Identifier: %s\n", yytext);
+                            }
+
+/* Anything else */
+.                           { printf("Unknown symbol: %s\n", yytext); }
+
+%%
+
+int yywrap() { return 1; }
+
+int main(void) {
+    printf("Enter source code (Ctrl+D to end):\n");
+    yylex();
+    return 0;
+}….. How to Compile and Run
+bash
+CopyEdit
+lex lexical.l
+gcc lex.yy.c -o lexer
+./lexer
+Input:
+int main() {
+    int a = 10;
+    float b = 20.5;
+    // This is a single-line comment
+    /* This is
+       a multi-line comment */
+    if (a < b) {
+        a = a + 1;
+    }
+    return 0;
+}
+
+
+4….A…..expr.y…..
+%{
+#include <stdio.h>
+#include <stdlib.h>
+%}
+%token NUM ID
+%%
+E: E '+' T   { printf("Matched E + T\n"); }
+ | E '-' T   { printf("Matched E - T\n"); }
+ | T;
+T: T '*' F   { printf("Matched T * F\n"); }
+ | T '/' F   { printf("Matched T / F\n"); }
+ | F;
+F: '(' E ')' { printf("Matched (E)\n"); }
+ | NUM
+ | ID;
+%%
+int main(void){
+    printf("Enter an arithmetic expression:\n");
+    yyparse();
+    return 0;
+}
+int yyerror(char *s){ printf("Syntax Error: %s\n", s); return 0; }
+expr.l….
+%{
+#include "y.tab.h"
+%}
+%%
+[0-9]+               { yylval = atoi(yytext); return NUM; }
+[a-zA-Z_][a-zA-Z0-9_]* { return ID; }
+[+\-*/()=]           { return yytext[0]; }
+[ \t\n]+             ; /* skip whitespace */
+.                    { printf("Unknown character: %s\n", yytext); }
+%%
+int yywrap(void){ return 1; }
+
+4..B…var.l…
+%{
+#include "y.tab.h"
+%}
+%%
+[a-zA-Z][a-zA-Z0-9]*  { return ID; }
+[ \t\n]+              ; /* skip whitespace */
+.                     { return yytext[0]; }
+%%
+int yywrap(void){ return 1; }
+var.y….
+%{
+#include <stdio.h>
+%}
+%token ID
+%%
+S: ID { printf("Valid variable: %s\n", yytext); }
+ ;
+%%
+int main(void){
+    printf("Enter variable name:\n");
+    yyparse();
+    return 0;
+}
+int yyerror(char *s){ printf("Invalid variable\n"); return 0; }
+
+4C….calc.l…
+%{
+#include "y.tab.h"
+%}
+%%
+[0-9]+            { yylval = atoi(yytext); return NUM; }
+[+\-*/\n()]       { return yytext[0]; }
+[ \t]+            ; /* ignore */
+.                 { return yytext[0]; }
+%%
+int yywrap(void){ return 1; }
+
+
+calc.y….
+%{
+#include <stdio.h>
+#include <stdlib.h>
+%}
+%token NUM
+%left '+' '-'
+%left '*' '/'
+%%
+S : E '\n'        { printf("Result = %d\n", $1); }
+  | S E '\n'      { printf("Result = %d\n", $2); }
+  ;
+E : E '+' E       { $$ = $1 + $3; }
+  | E '-' E       { $$ = $1 - $3; }
+  | E '*' E       { $$ = $1 * $3; }
+  | E '/' E       {
+        if ($3 == 0){ printf("Error: Divide by zero\n"); exit(1); }
+        $$ = $1 / $3;
+    }
+  | '(' E ')'     { $$ = $2; }
+  | NUM           { $$ = $1; }
+  ;
+%%
+int main(void){
+    printf("Enter expressions (Ctrl+D to stop):\n");
+    yyparse();
+    return 0;
+}
+int yyerror(char *s){ printf("Syntax Error: %s\n", s); return 0; }
+
+5…
+Typechecking..
+#include <stdio.h>
+#include <string.h>
+
+#define MAX 100
+typedef struct { char name[50]; char type[10]; } Sym;
+Sym symtab[MAX];
+int n = 0;
+
+void insert(const char *name,const char *type){
+    for(int i=0;i<n;i++) if(strcmp(symtab[i].name,name)==0){ printf("Variable '%s' already declared.\n",name); return; }
+    strncpy(symtab[n].name,name,sizeof symtab[n].name-1);
+    strncpy(symtab[n].type,type,sizeof symtab[n].type-1);
+    n++;
+}
+
+const char *getType(const char *name){
+    for(int i=0;i<n;i++) if(strcmp(symtab[i].name,name)==0) return symtab[i].type;
+    return NULL;
+}
+
+int isCompatible(const char *t1,const char *t2,const char *op){
+    if(strcmp(t1,t2)==0) return 1;
+    if((strcmp(t1,"int")==0 && strcmp(t2,"float")==0) || (strcmp(t1,"float")==0 && strcmp(t2,"int")==0)) return 1;
+    return 0;
+}
+
+int main(void){
+    insert("a","int"); insert("b","float"); insert("c","int");
+    char v1[50], v2[50], op[5];
+    printf("Enter expression (e.g., a + b): ");
+    if(scanf("%49s %4s %49s", v1, op, v2)!=3){ printf("Bad input\n"); return 1; }
+    const char *t1=getType(v1), *t2=getType(v2);
+    if(!t1 || !t2){ printf("Error: Undeclared variable.\n"); return 1; }
+    printf("Type of '%s' = %s\nType of '%s' = %s\n", v1, t1, v2, t2);
+    if(isCompatible(t1,t2,op)) printf("Types are compatible for '%s'\n", op);
+    else printf("Type Error: Cannot apply '%s' to %s and %s\n", op, t1, t2);
+    return 0;
+}
+
+
+6..storage alloc..
+#include <stdio.h>
+#include <stdlib.h>
+
+int static_global = 100;
+
+void static_allocation(void){
+    static int static_local = 200;
+    printf("\n--- Static Allocation ---\n");
+    printf("Static Global: %d @%p\n", static_global, (void*)&static_global);
+    printf("Static Local : %d @%p\n", static_local, (void*)&static_local);
+}
+void stack_allocation(void){
+    int stack_var = 300;
+    printf("\n--- Stack Allocation ---\n");
+    printf("Stack Var: %d @%p\n", stack_var, (void*)&stack_var);
+}
+void heap_allocation(void){
+    int *h = malloc(sizeof *h);
+    if(!h){ perror("malloc"); return; }
+    *h = 400;
+    printf("\n--- Heap Allocation ---\n");
+    printf("Heap Var: %d @%p\n", *h, (void*)h);
+    free(h);
+}
+int main(void){
+    printf("Memory Allocation Comparison\n");
+    static_allocation();
+    stack_allocation();
+    heap_allocation();
+    return 0;
+}
+7…count words and lines,,,
+File.l..
+%{
+#include <stdio.h>
+int word_count=0, line_count=0;
+%}
+%%
+[ \t]+               ;
+\n                   { line_count++; }
+[a-zA-Z0-9_]+        { word_count++; }
+.                    ;
+%%
+int yywrap(void){ return 1; }
+int main(int argc, char **argv){
+    if(argc>1){ FILE *f=fopen(argv[1],"r"); if(!f){ perror("fopen"); return 1; } yyin=f; }
+    else printf("Enter text (Ctrl+D to end):\n");
+    yylex();
+    printf("\nTotal Lines: %d\nTotal Words: %d\n", line_count, word_count);
+    return 0;
+}…
+8..single file lexer in c..
+#include <stdio.h>
+#include <ctype.h>
+#include <string.h>
+#include <stdlib.h>
+
+const char *keywords[] = {"int","float","char","if","else","while","for","return","void"};
+
+int isKeyword(const char *s){ for(size_t i=0;i<sizeof keywords/sizeof keywords[0];++i) if(strcmp(s,keywords[i])==0) return 1; return 0; }
+int isOperator(char c){ return strchr("+-*/=<>",c)!=NULL; }
+int isDelimiter(char c){ return strchr(" \n;,(){}\t",c)!=NULL; }
+
+void analyze(const char *code){
+    int i=0; char tok[256];
+    while(code[i]){
+        if(isspace((unsigned char)code[i])){ i++; continue; }
+        if(isOperator(code[i])){ printf("Operator: %c\n", code[i++]); continue; }
+        if(strchr(";,(){}", code[i])){ printf("Delimiter: %c\n", code[i++]); continue; }
+        if(isdigit((unsigned char)code[i])){
+            int j=0; while(isdigit((unsigned char)code[i])) tok[j++]=code[i++]; tok[j]='\0'; printf("Constant: %s\n", tok); continue;
+        }
+        if(isalpha((unsigned char)code[i])||code[i]=='_'){
+            int j=0; while(isalnum((unsigned char)code[i])||code[i]=='_') tok[j++]=code[i++]; tok[j]='\0';
+            if(isKeyword(tok)) printf("Keyword: %s\n", tok); else printf("Identifier: %s\n", tok);
+            continue;
+        }
+        i++; /* skip unknown */
+    }
+}
+
+int main(void){
+    char *buf = malloc(5000); if(!buf){ perror("malloc"); return 1; }
+    printf("Enter code (end with $ on new line):\n");
+    int pos=0; int c;
+    while((c=getchar())!=EOF && c!='$') buf[pos++]=c;
+    buf[pos]='\0';
+    analyze(buf);
+    free(buf);
+    return 0;
+}
+
+
+9.. Recursive-descent parser for E → E+T | T, etc. (left-recursion removed)..
+#include <stdio.h>
+#include <ctype.h>
+#include <stdlib.h>
+
+char input[200]; int pos=0;
+
+void error(void){ printf("Syntax Error at position %d\n", pos); exit(1); }
+void match(char c){ if(input[pos]==c) pos++; else error(); }
+
+void E(); void Eprime(); void T(); void Tprime(); void F();
+
+void F(){
+    if(input[pos]=='('){ match('('); E(); match(')'); }
+    else if(isalpha((unsigned char)input[pos])) pos++; /* single-letter id */
+    else error();
+}
+void Tprime(){ if(input[pos]=='*'){ match('*'); F(); Tprime(); } }
+void T(){ F(); Tprime(); }
+void Eprime(){ if(input[pos]=='+'){ match('+'); T(); Eprime(); } }
+void E(){ T(); Eprime(); }
+
+int main(void){
+    printf("Enter expression (no spaces, ids single letters): ");
+    if(scanf("%199s", input)!=1) return 0;
+    E();
+    if(input[pos]=='\0') printf("Input accepted: Valid expression.\n"); else error();
+    return 0;
+}…..
+10.. Recursive-descent parser for grammar S -> (L) | a, L -> S , L | S
+#include <stdio.h>
+#include <stdlib.h>
+
+char input[200]; int pos=0;
+void error(void){ printf("Syntax Error at position %d\n", pos); exit(1); }
+void match(char c){ if(input[pos]==c) pos++; else error(); }
+
+void S(), L(), Lprime();
+
+void S(){ if(input[pos]=='('){ match('('); L(); match(')'); } else if(input[pos]=='a') match('a'); else error(); }
+void L(){ S(); Lprime(); }
+void Lprime(){ if(input[pos]==','){ match(','); S(); Lprime(); } /* else epsilon */ }
+
+int main(void){
+    printf("Enter input (only a , ( ) allowed): ");
+    if(scanf("%199s", input)!=1) return 0;
+    S();
+    if(input[pos]=='\0') printf("Input accepted: Valid expression.\n"); else error();
+    return 0;
+}
+11… FIRST set
+#include <stdio.h>
+#include <string.h>
+#include <ctype.h>
+
+#define MAXP 20
+#define MAXR 50
+char prod[MAXP][MAXR];
+char FIRST[26][50]; /* FIRST[A] stored at FIRST['A'-'A'] */
+int np;
+
+int isNon(char c){ return (c>='A'&&c<='Z'); }
+void addFirst(char A, char t){
+    char *s = FIRST[A-'A']; for(int i=0;s[i];++i) if(s[i]==t) return;
+    int len=strlen(s); s[len]=t; s[len+1]='\0';
+}
+void computeFirst(char A);
+void computeFirstOfString(const char *s, char A){
+    if(!s[0]) { addFirst(A,'e'); return; } /* epsilon */
+    if(!isNon(s[0])) addFirst(A,s[0]);
+    else{
+        computeFirst(s[0]);
+        char *f = FIRST[s[0]-'A'];
+        for(int i=0; f[i]; ++i) if(f[i]!='e') addFirst(A,f[i]);
+        /* if FIRST contains epsilon, (simple version) we don't chain further for brevity */
+    }
+}
+void computeFirst(char A){
+    char *f = FIRST[A-'A'];
+    if(f[0]) return; /* already computed */
+    for(int i=0;i<np;i++) if(prod[i][0]==A){
+        computeFirstOfString(prod[i]+3, A); /* production like A->xyz */
+    }
+}
+
+int main(void){
+    printf("Number of productions: "); if(scanf("%d",&np)!=1) return 0;
+    printf("Enter productions (like E->T):\n");
+    for(int i=0;i<np;i++) scanf("%s", prod[i]);
+    for(int i=0;i<np;i++) computeFirst(prod[i][0]);
+    printf("\nFIRST sets:\n");
+    for(int i=0;i<np;i++){
+        char A = prod[i][0];
+        printf("FIRST(%c) = { ", A);
+        for(char *p = FIRST[A-'A']; *p; ++p) printf("%c ", *p);
+        printf("}\n");
+    }
+    return 0;
+}…..
+
+12..top-down parser (YACC + LEX) — parser.y and lexer.l
+Parser.y
+%{
+#include <stdio.h>
+#include <stdlib.h>
+%}
+%token ID NUM
+%left '+' '-'
+%left '*' '/'
+%right UMINUS
+%%
+E   : T E1 ;
+E1  : '+' T E1 | '-' T E1 | /* empty */ ;
+T   : F T1 ;
+T1  : '*' F T1 | '/' F T1 | /* empty */ ;
+F   : '(' E ')' | ID | NUM | '-' F %prec UMINUS ;
+%%
+int main(void){ printf("Enter an expression: "); yyparse(); return 0; }
+void yyerror(const char *s){ printf("❌ Syntax Error: %s\n", s); }
+….
+Lexer.l
+%{ #include "y.tab.h" %}
+%%
+[ \t\n]+                 ;
+[0-9]+                   { yylval = atoi(yytext); return NUM; }
+[a-zA-Z_][a-zA-Z0-9_]*   { return ID; }
+"("                      { return '('; }
+")"                      { return ')'; }
+"+"                      { return '+'; }
+"-"                      { return '-'; }
+"*"                      { return '*'; }
+"/"                      { return '/'; }
+.                        { return yytext[0]; }
+%%
+int yywrap(void){ return 1; }
+
+
+
+
+
+flex file.l
+yacc -d file.y        # or bison -d -y file.y
+gcc lex.yy.c y.tab.c -lfl -o prog
+./prog
